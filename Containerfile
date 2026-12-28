@@ -17,7 +17,7 @@ RUN cmake -S llama.cpp -B build -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release \
 FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libcurl4 ca-certificates curl libgomp1 \
+    libcurl4t64 ca-certificates curl libgomp1 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m -u 1000 user
 COPY --from=build /src/build/bin/ /usr/local/bin/
