@@ -19,7 +19,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libcurl4t64 ca-certificates curl libgomp1 \
  && rm -rf /var/lib/apt/lists/* \
- && useradd -m -u 1000 user
+ && (id -u 1000 >/dev/null 2>&1 || useradd -m -u 1000 user) && mkdir -p /home/user && chown 1000:1000 /home/user
 COPY --from=build /src/build/bin/ /usr/local/bin/
 RUN chmod +x /usr/local/bin/llama-server && ldconfig || true
 # Download weights at build time so Space cold start is fast.
