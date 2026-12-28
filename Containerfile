@@ -9,9 +9,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /src
 RUN git clone --branch nemotron-academia https://github.com/shan18/llama.cpp.git llama.cpp \
  && cd llama.cpp && git checkout --detach c7a2009584dce855eb7dece379010e89f1ceb521
-# CUDA archs: ZeroGPU H200 (90), A100 (80), plus common consumer (86,89)
+# CUDA archs: ZeroGPU H200 (90) and A100 (80) only, keeps Actions build fast
 RUN cmake -S llama.cpp -B build -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90" -DLLAMA_CURL=ON -DLLAMA_BUILD_SERVER=ON \
+      -DCMAKE_CUDA_ARCHITECTURES="80;90" -DLLAMA_CURL=ON -DLLAMA_BUILD_SERVER=ON \
  && cmake --build build --config Release -j"$(nproc)" --target llama-server
 
 FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04
