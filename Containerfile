@@ -1,0 +1,38 @@
+# Dory2.0-4B for HF Space (ZeroGPU) - llama.cpp fork with dory2 arch
+# Fork: shan18/llama.cpp branch nemotron-academia, pinned commit
+# Weights: community Q4_K_M quant (maternion) for size; official BF16 GGUF is 8.24 GB
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04 AS build
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git cmake build-essential libcurl4-openssl-dev ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN git clone --branch nemotron-academia https://github.com/shan18/llama.cpp.git llama.cpp \
+ && cd llama.cpp && git checkout --detach c7a2009584dce855eb7dece379010e89f1ceb521
+# CUDA archs: ZeroGPU H200 (90), A100 (80), plus common consumer (86,89)
+RUN cmake -S llama.cpp -B build -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90" -DLLAMA_CURL=ON -DLLAMA_BUILD_SERVER=ON \
+ && cmake --build build --config Release -j"$(nproc)" --target llama-server
+
+FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libcurl4 ca-certificates curl libgomp1 \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd -m -u 1000 user
+COPY --from=build /src/build/bin/ /usr/local/bin/
+RUN chmod +x /usr/local/bin/llama-server && ldconfig || true
+# Download weights at build time so Space cold start is fast.
+# Q4_K_M community quant ~2.76 GB. Override MODEL_URL/MODEL_FILE at build if needed.
+ARG MODEL_URL=https://huggingface.co/maternion/Nemotron-Labs-Dory2.0-4B-GGUF/resolve/main/NVIDIA-Nemotron-Labs-Dory2.0-4B-Q4_K_M.gguf
+ARG MODEL_FILE=dory-q4_k_m.gguf
+RUN mkdir -p /models && curl -L --fail -o /models/${MODEL_FILE} "${MODEL_URL}" \
+ && chown -R 1000:1000 /models
+ENV MODEL_FILE=${MODEL_FILE} HOME=/home/user
+USER 1000
+WORKDIR /home/user
+EXPOSE 7860
+# HF Space default port 7860. Loops: fork may accept extra args via DORY_EXTRA_ARGS,
+# e.g. loop count if supported in this build; check llama-server --help.
+ENV DORY_EXTRA_ARGS="" CTX_SIZE=32768 N_GPU_LAYERS=999
+CMD ["sh","-c","exec llama-server -m /models/${MODEL_FILE} --alias dory --host 0.0.0.0 --port 7860 -ngl ${N_GPU_LAYERS} --ctx-size ${CTX_SIZE} ${DORY_EXTRA_ARGS}"]
