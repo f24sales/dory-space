@@ -56,5 +56,6 @@ the same build, CalVer versioned:
 
        https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part00
        https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part01
+       (further .partNN assets if present; download all parts)
 
 No API keys or tokens are stored in this repo or image.

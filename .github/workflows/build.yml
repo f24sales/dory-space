@@ -53,19 +53,29 @@ jobs:
                 ldd "$target" || true
               done > /tmp/ldd.txt
               cat /tmp/ldd.txt
+              copy_lib() {
+                cp -a "$1" /out/lib/
+                if [ -L "$1" ]; then
+                  target=$(readlink "$1")
+                  case "$target" in
+                    /*) cp -a "$target" /out/lib/ ;;
+                    *) cp -a "$(dirname "$1")/$target" /out/lib/ ;;
+                  esac
+                fi
+              }
               awk "/=> \// {print \$3}" /tmp/ldd.txt | sort -u | while read -r lib; do
                 base=$(basename "$lib")
                 case "$base" in
                   libcuda*|libnvidia*|libc.so*|libm.so*|libstdc++*|libgcc_s*|ld-linux*|libdl.so*|libpthread.so*|librt.so*)
                     echo "skip $lib" ;;
                   *)
-                    cp -aL "$lib" /out/lib/ ;;
+                    copy_lib "$lib" ;;
                 esac
               done
               # dlopen-ed CUDA libs that ldd may not list
               for pat in libcudart.so* libcublas.so* libcublasLt.so* libnccl.so* libcurand.so*; do
                 for f in /usr/local/cuda/lib64/$pat; do
-                  [ -e "$f" ] && cp -aL "$f" /out/lib/
+                  [ -e "$f" ] && cp -a "$f" /out/lib/
                 done
               done
               rm -f /out/lib/libcuda* /out/lib/libnvidia*
@@ -144,11 +154,16 @@ jobs:
 
           Stable latest URLs:
           https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part00
-          https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part01"
+          https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part01
+          (further .partNN assets if present; download all parts)"
           if gh release view "${CALVER}" >/dev/null 2>&1; then
             gh release edit "${CALVER}" --title "dory-space ${CALVER}" --notes "$notes"
           else
             gh release create "${CALVER}" --title "dory-space ${CALVER}" --notes "$notes"
           fi
+          # drop stale parts from earlier same-day runs before uploading
+          for asset in $(gh release view "${CALVER}" --json assets --jq '.assets[].name' | grep -E '^dory-space-.*\.tar\.gz\.(part[0-9]+|sha256)$' || true); do
+            gh release delete-asset "${CALVER}" "$asset" -y
+          done
           gh release upload "${CALVER}" dist/* --clobber
           gh release view "${CALVER}"
