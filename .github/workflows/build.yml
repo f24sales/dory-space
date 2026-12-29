@@ -124,7 +124,7 @@ jobs:
           # alone is ~2.76 GB, so split the tarball into <1.8 GB parts.
           # Reassemble: cat dory-space-*.tar.gz.part* > dory-space.tar.gz
           (cd dist && sha256sum "dory-space-${CALVER}.tar.gz" > "dory-space-${CALVER}.tar.gz.sha256")
-          split -b 1800M -d -a 2 "dist/dory-space-${CALVER}.tar.gz" "dist/dory-space-${CALVER}.tar.gz.part"
+          split -b 1900M -d -a 2 "dist/dory-space-${CALVER}.tar.gz" "dist/dory-space-${CALVER}.tar.gz.part"
           rm "dist/dory-space-${CALVER}.tar.gz"
           # Stable latest-style names (hardlinks, no extra disk) so that
           # /releases/latest/download/dory-space-latest.tar.gz.part00 works.
