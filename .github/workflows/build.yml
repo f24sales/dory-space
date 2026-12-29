@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
   packages: write
 jobs:
   build:
@@ -19,7 +19,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - name: Build and push image
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Containerfile
@@ -29,3 +30,125 @@ jobs:
             ghcr.io/f24sales/dory-space:${{ steps.tag.outputs.calver }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Extract tarball artifact from image
+        env:
+          CALVER: ${{ steps.tag.outputs.calver }}
+        run: |
+          set -euxo pipefail
+          mkdir -p staging/dory-space/lib staging/dory-space/models dist
+          # Extract only what a Gradio/ZeroGPU Space needs: binary, its
+          # llama/ggml/CUDA shared libs, and the GGUF weights. The libcuda
+          # stub must never be included: it shadows the real host driver.
+          docker run --rm --user 0 \
+            -v "$PWD/staging/dory-space:/out" \
+            --entrypoint sh \
+            "ghcr.io/f24sales/dory-space:${CALVER}" -c '
+              set -eu
+              cp /usr/local/bin/llama-server /out/llama-server
+              cp /models/dory-q4_k_m.gguf /out/models/dory-q4_k_m.gguf
+              for f in /usr/local/bin/*.so*; do
+                [ -e "$f" ] && cp -a "$f" /out/lib/
+              done
+              for target in /usr/local/bin/llama-server /usr/local/bin/libggml-cuda.so; do
+                ldd "$target" || true
+              done > /tmp/ldd.txt
+              cat /tmp/ldd.txt
+              awk "/=> \// {print \$3}" /tmp/ldd.txt | sort -u | while read -r lib; do
+                base=$(basename "$lib")
+                case "$base" in
+                  libcuda*|libnvidia*|libc.so*|libm.so*|libstdc++*|libgcc_s*|ld-linux*|libdl.so*|libpthread.so*|librt.so*)
+                    echo "skip $lib" ;;
+                  *)
+                    cp -aL "$lib" /out/lib/ ;;
+                esac
+              done
+              # dlopen-ed CUDA libs that ldd may not list
+              for pat in libcudart.so* libcublas.so* libcublasLt.so* libnccl.so* libcurand.so*; do
+                for f in /usr/local/cuda/lib64/$pat; do
+                  [ -e "$f" ] && cp -aL "$f" /out/lib/
+                done
+              done
+              rm -f /out/lib/libcuda* /out/lib/libnvidia*
+              chmod -R a+rX /out
+              ls -lh /out /out/lib /out/models
+            '
+          cat > staging/dory-space/README.md <<'EOF'
+          # dory-space tarball
+
+          NVIDIA Nemotron Labs Dory2.0-4B (Q4_K_M GGUF) served by llama-server
+          (shan18/llama.cpp fork, branch nemotron-academia, CUDA arch 80/90).
+          Same build as the Docker image ghcr.io/f24sales/dory-space, packaged
+          for environments without Docker, e.g. a Gradio ZeroGPU Space.
+
+          Contents:
+          - llama-server (binary)
+          - lib/ (llama/ggml/CUDA shared libs; deliberately no libcuda stub,
+            the real libcuda.so.1 must come from the GPU host driver)
+          - models/dory-q4_k_m.gguf (Q4_K_M weights, ~2.76 GB)
+          - run.sh
+
+          Run:
+            ./run.sh
+          or manually:
+            LD_LIBRARY_PATH="$PWD/lib:$LD_LIBRARY_PATH" ./llama-server \
+              -m models/dory-q4_k_m.gguf --alias dory \
+              --host 0.0.0.0 --port 7860 -ngl 999 --ctx-size 32768
+
+          OpenAI-compatible API at /v1, model alias `dory`, port 7860
+          (override with PORT, CTX_SIZE, N_GPU_LAYERS env vars in run.sh).
+          EOF
+          cat > staging/dory-space/run.sh <<'EOF'
+          #!/bin/sh
+          set -eu
+          cd "$(dirname "$0")"
+          export LD_LIBRARY_PATH="$PWD/lib:${LD_LIBRARY_PATH:-}"
+          exec ./llama-server -m models/dory-q4_k_m.gguf --alias dory \
+            --host 0.0.0.0 --port "${PORT:-7860}" \
+            -ngl "${N_GPU_LAYERS:-999}" --ctx-size "${CTX_SIZE:-32768}" "$@"
+          EOF
+          chmod +x staging/dory-space/llama-server staging/dory-space/run.sh
+          test ! -e staging/dory-space/lib/libcuda.so.1
+          du -sh staging/dory-space staging/dory-space/lib staging/dory-space/models
+          tar -czf "dist/dory-space-${CALVER}.tar.gz" -C staging dory-space
+          # GitHub release assets are capped at 2 GB per file and the GGUF
+          # alone is ~2.76 GB, so split the tarball into <1.8 GB parts.
+          # Reassemble: cat dory-space-*.tar.gz.part* > dory-space.tar.gz
+          (cd dist && sha256sum "dory-space-${CALVER}.tar.gz" > "dory-space-${CALVER}.tar.gz.sha256")
+          split -b 1800M -d -a 2 "dist/dory-space-${CALVER}.tar.gz" "dist/dory-space-${CALVER}.tar.gz.part"
+          rm "dist/dory-space-${CALVER}.tar.gz"
+          # Stable latest-style names (hardlinks, no extra disk) so that
+          # /releases/latest/download/dory-space-latest.tar.gz.part00 works.
+          for part in dist/dory-space-${CALVER}.tar.gz.part*; do
+            suffix="${part##*.}"
+            cp -al "$part" "dist/dory-space-latest.tar.gz.${suffix}"
+          done
+          sed "s/dory-space-${CALVER}\.tar\.gz/dory-space-latest.tar.gz/" \
+            "dist/dory-space-${CALVER}.tar.gz.sha256" > dist/dory-space-latest.tar.gz.sha256
+          ls -lh dist/
+      - name: Publish GitHub Release with tarball parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CALVER: ${{ steps.tag.outputs.calver }}
+        run: |
+          set -euxo pipefail
+          notes="Docker image: ghcr.io/f24sales/dory-space:${CALVER} (also :latest)
+
+          Tarball artifact (llama-server + libs + Q4_K_M GGUF, no Docker needed,
+          e.g. for a Gradio ZeroGPU Space). GitHub caps release assets at 2 GB
+          per file, so the tarball is split into parts. Reassemble and extract:
+
+              cat dory-space-${CALVER}.tar.gz.part* > dory-space-${CALVER}.tar.gz
+              sha256sum -c dory-space-${CALVER}.tar.gz.sha256
+              tar -xzf dory-space-${CALVER}.tar.gz
+              cd dory-space && ./run.sh
+
+          Stable latest URLs:
+          https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part00
+          https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part01"
+          if gh release view "${CALVER}" >/dev/null 2>&1; then
+            gh release edit "${CALVER}" --title "dory-space ${CALVER}" --notes "$notes"
+          else
+            gh release create "${CALVER}" --title "dory-space ${CALVER}" --notes "$notes"
+          fi
+          gh release upload "${CALVER}" dist/* --clobber
+          gh release view "${CALVER}"

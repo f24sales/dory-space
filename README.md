@@ -35,6 +35,26 @@ GGUF is BF16 only (~8.24 GB); swap via build args `MODEL_URL`/`MODEL_FILE`.
 
 ## Build
 
-GitHub Actions builds on push to `main` and pushes
-`ghcr.io/f24sales/dory-space:latest` plus a CalVer date tag.
+GitHub Actions builds on push to `main` and publishes both artifacts from
+the same build, CalVer versioned:
+
+1. Docker image `ghcr.io/f24sales/dory-space:latest` plus a CalVer date
+   tag, e.g. `ghcr.io/f24sales/dory-space:2026.12.29`.
+2. Tarball artifact on the matching GitHub Release (tag = CalVer date):
+   `llama-server` + llama/ggml/CUDA shared libs (no libcuda stub; the real
+   `libcuda.so.1` comes from the GPU host) + Q4_K_M GGUF + `run.sh`, for
+   environments without Docker, e.g. a Gradio ZeroGPU Space. GitHub caps
+   release assets at 2 GB per file and the GGUF alone is ~2.76 GB, so the
+   tarball is split into parts:
+
+       cat dory-space-2026.12.29.tar.gz.part* > dory-space-2026.12.29.tar.gz
+       sha256sum -c dory-space-2026.12.29.tar.gz.sha256
+       tar -xzf dory-space-2026.12.29.tar.gz
+       cd dory-space && ./run.sh
+
+   Stable latest download URLs:
+
+       https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part00
+       https://github.com/f24sales/dory-space/releases/latest/download/dory-space-latest.tar.gz.part01
+
 No API keys or tokens are stored in this repo or image.
