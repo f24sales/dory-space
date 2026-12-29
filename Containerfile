@@ -13,11 +13,13 @@ RUN git clone --branch nemotron-academia https://github.com/shan18/llama.cpp.git
 # under .../lib/stubs, which is not in the linker search path. Without this,
 # libggml-cuda.so gets DT_NEEDED libcuda.so.1 and the final llama-server
 # link fails with undefined cu* references (run 52383668894).
-RUN stub="$(find /usr/local/cuda -name libcuda.so -path '*stubs*' | head -n1)" \
- && test -n "$stub" && echo "CUDA driver stub: $stub" \
+RUN ls -la /usr/local/cuda/lib64/stubs/ \
+ && stub=/usr/local/cuda/lib64/stubs/libcuda.so \
+ && test -e "$stub" && echo "CUDA driver stub: $stub" \
+ && ln -sf libcuda.so /usr/local/cuda/lib64/stubs/libcuda.so.1 \
  && ln -sf "$stub" /usr/lib/x86_64-linux-gnu/libcuda.so.1 \
  && ln -sf "$stub" /usr/lib/x86_64-linux-gnu/libcuda.so \
- && ldconfig
+ && ldconfig && ldconfig -p | grep libcuda
 ENV LIBRARY_PATH=/usr/local/cuda/lib64/stubs:/usr/local/cuda/targets/x86_64-linux/lib/stubs
 # CUDA archs: ZeroGPU H200 (90) and A100 (80) only, keeps Actions build fast
 RUN cmake -S llama.cpp -B build -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release \
