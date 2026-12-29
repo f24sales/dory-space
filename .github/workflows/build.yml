@@ -39,7 +39,7 @@ jobs:
           # Extract only what a Gradio/ZeroGPU Space needs: binary, its
           # llama/ggml/CUDA shared libs, and the GGUF weights. The libcuda
           # stub must never be included: it shadows the real host driver.
-          docker run --rm --user 0 \
+          docker run --rm --user "$(id -u):$(id -g)" \
             -v "$PWD/staging/dory-space:/out" \
             --entrypoint sh \
             "ghcr.io/f24sales/dory-space:${CALVER}" -c '
