@@ -13,7 +13,28 @@ jobs:
       - uses: actions/checkout@v4
       - name: CalVer tag
         id: tag
-        run: echo "calver=$(date -u +%Y.%m.%d)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # CalVer YYYY.MM.N: N counts successful builds within the
+          # month, starting at 1 (first build under this scheme is
+          # 2026.12.1). N is derived from the existing release tags:
+          # next N = highest existing YYYY.MM.N for this month + 1.
+          # A failed run creates no release, so it consumes no number
+          # and the next run reuses the same N.
+          # Legacy exception: the old date tag 2026.12.29 matches the
+          # pattern but is a YYYY.MM.DD tag, not a counter; ignore it.
+          ym=$(date -u +%Y.%m)
+          max=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[].tag_name' \
+            | grep -E "^${ym}\.[0-9]+$" \
+            | grep -vx '2026.12.29' \
+            | sed "s/^${ym}\.//" \
+            | sort -n | tail -1 || true)
+          n=$(( ${max:-0} + 1 ))
+          echo "calver=${ym}.${n}" >> "$GITHUB_OUTPUT"
+          echo "CalVer: ${ym}.${n} (highest existing successful: ${max:-none})"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -161,7 +182,7 @@ jobs:
           else
             gh release create "${CALVER}" --title "dory-space ${CALVER}" --notes "$notes"
           fi
-          # drop stale parts from earlier same-day runs before uploading
+          # drop stale parts from an earlier run with the same CalVer before uploading
           for asset in $(gh release view "${CALVER}" --json assets --jq '.assets[].name' | grep -E '^dory-space-.*\.tar\.gz\.(part[0-9]+|sha256)$' || true); do
             gh release delete-asset "${CALVER}" "$asset" -y
           done
